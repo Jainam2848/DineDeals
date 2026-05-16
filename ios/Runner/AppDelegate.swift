@@ -1,0 +1,40 @@
+import Flutter
+import UIKit
+import FirebaseCore
+
+@main
+@objc class AppDelegate: FlutterAppDelegate {
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    // Initialize Firebase
+    FirebaseApp.configure()
+    
+    GeneratedPluginRegistrant.register(with: self)
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+  
+  // Handle deep links for OAuth callbacks (Supabase, Stripe, etc.)
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey : Any] = [:]
+  ) -> Bool {
+    // Let Flutter handle the deep link
+    // Supabase SDK will automatically handle io.supabase.flutter://login-callback
+    // Stripe SDK will automatically handle stripe:// URLs
+    return super.application(app, open: url, options: options)
+  }
+  
+  // Handle universal links (HTTPS deep links)
+  override func application(
+    _ application: UIApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+  ) -> Bool {
+    // Handle universal links for OAuth callbacks
+    // Supabase SDK will automatically handle HTTPS deep links
+    return super.application(application, continue: userActivity, restorationHandler: restorationHandler)
+  }
+}

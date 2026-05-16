@@ -1,0 +1,23 @@
+-- ============================================
+-- FIX: Allow Premium Restaurants to Create Recurring Coupons
+-- ============================================
+-- DEPRECATED: This file has been superseded by fix_addon_recurring_coupon_access.sql
+-- and the main schema files (subscription_schema.sql and subscription_enforcement_schema.sql)
+-- which now include addon support and removed featured restaurant requirement.
+-- 
+-- This file is kept for historical reference only.
+-- Use fix_addon_recurring_coupon_access.sql for migration purposes.
+-- ============================================
+
+-- ============================================
+-- VERIFICATION
+-- ============================================
+-- After running this, test with:
+-- 
+-- 1. Check if premium restaurant can create:
+-- SELECT can_create_recurring_coupon('restaurant_id_here');
+-- 
+-- 2. Verify RLS policy exists:
+-- SELECT * FROM pg_policies WHERE tablename = 'recurring_coupons';
+-- ============================================
+

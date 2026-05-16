@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "27900784498",
+    "project_id": "restaurantcoupons-d52a8",
+    "storage_bucket": "restaurantcoupons-d52a8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:27900784498:android:e2473586073eb6ceffb7eb",
+        "android_client_info": {
+          "package_name": "com.example.dinedeals_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBTEx77J7pNgt85c4eKJxK5t2BQPe4XSFU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

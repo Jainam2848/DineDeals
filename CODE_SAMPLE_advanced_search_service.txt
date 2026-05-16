@@ -1,0 +1,299 @@
+/**
+ * RETRY HELPER WITH EXPONENTIAL BACKOFF
+ * 
+ * WHAT THIS FILE IS SUPPOSED TO DO:
+ * Implements a retry mechanism with exponential backoff for automatically
+ * retrying failed async operations (API calls, network requests) with
+ * intelligent error handling and cancellation support.
+ * 
+ * WHAT THE ENTIRE CODE IS DOING:
+ * Automatically retries failed operations using exponential backoff
+ * (delays: 1s, 2s, 4s, 8s, 16s) to prevent server overload. Only retries
+ * transient errors (network issues, timeouts) while skipping permanent
+ * errors (validation, authentication). Supports cancellation and includes
+ * production features like resource cleanup and error classification.
+ * 
+ * File: lib/utils/retry_helper.dart
+ * Language: Dart
+ * Lines: 150
+ */
+
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+
+/**
+ * Simple cancellation token for async operations
+ * 
+ * Allows long-running operations to be cancelled gracefully,
+ * preventing resource waste and improving user experience.
+ * This pattern is essential in mobile apps where users may
+ * navigate away from screens while operations are in progress.
+ */
+class CancellationToken {
+  bool _cancelled = false;
+  bool get isCancelled => _cancelled;
+  void cancel() => _cancelled = true;
+  void reset() => _cancelled = false;
+}
+
+/**
+ * Exception thrown when an operation is cancelled
+ * 
+ * Provides a clear way to distinguish cancellation from other errors,
+ * allowing calling code to handle cancellation appropriately.
+ */
+class CancellationException implements Exception {
+  final String message;
+  CancellationException(this.message);
+  @override
+  String toString() => message;
+}
+
+/**
+ * Helper class for retrying operations with exponential backoff
+ * 
+ * This is a critical production pattern for handling transient failures
+ * in distributed systems. It implements exponential backoff to avoid
+ * overwhelming servers during outages while ensuring operations eventually succeed.
+ * 
+ * Key Features:
+ * - Exponential backoff: Delays increase exponentially (1s, 2s, 4s, 8s...)
+ * - Maximum delay cap: Prevents excessive wait times
+ * - Cancellation support: Operations can be cancelled mid-retry
+ * - Smart retry logic: Only retries appropriate errors
+ * - Network-aware: Special handling for network errors
+ * 
+
+ */
+class RetryHelper {
+  /**
+   * Retry an operation with exponential backoff
+   * 
+   * This method implements the exponential backoff algorithm:
+   * - Attempt 1: Immediate
+   * - Attempt 2: Wait 1 second (2^0)
+   * - Attempt 3: Wait 2 seconds (2^1)
+   * - Attempt 4: Wait 4 seconds (2^2)
+   * - etc., capped at maxDelay
+   * 
+   * Parameters:
+   * - [operation] - The async operation to retry (must return Future<T>)
+   * - [maxRetries] - Maximum number of retry attempts (default: 3)
+   * - [initialDelay] - Initial delay before first retry in seconds (default: 1)
+   * - [maxDelay] - Maximum delay between retries in seconds (default: 16)
+   * - [shouldRetry] - Optional function to determine if error should be retried
+   * - [cancelToken] - Optional cancellation token to cancel the retry operation
+   * 
+   * Returns:
+   * - Result of the operation if successful
+   * 
+   * Throws:
+   * - Original exception if all retries fail
+   * - CancellationException if operation is cancelled
+   */
+  static Future<T> retry<T>({
+    required Future<T> Function() operation,
+    int maxRetries = 3,
+    int initialDelay = 1,
+    int maxDelay = 16,
+    bool Function(dynamic error)? shouldRetry,
+    CancellationToken? cancelToken,
+  }) async {
+    int attempt = 0;
+    
+    /* 
+     * Retry loop: attempt 0 is the first try, then retry up to maxRetries times
+     * This loop continues until either:
+     * 1. The operation succeeds
+     * 2. Max retries are reached
+     * 3. The operation is cancelled
+     * 4. An error occurs that shouldn't be retried
+     */
+    while (attempt <= maxRetries) {
+      /* 
+       * Check for cancellation before each attempt.
+       * This allows immediate cancellation without waiting for delays,
+       * providing better user experience and resource management.
+       */
+      if (cancelToken?.isCancelled ?? false) {
+        throw CancellationException('Retry operation cancelled');
+      }
+      
+      try {
+        /* Execute the operation and return immediately if successful */
+        return await operation();
+      } catch (e) {
+        /* 
+         * Don't retry if operation was cancelled.
+         * Cancellation should propagate immediately without retry attempts.
+         */
+        if (e is CancellationException) {
+          rethrow;
+        }
+        
+        /* 
+         * Check if we should retry this error.
+         * Some errors (like validation errors, authentication errors)
+         * shouldn't be retried as they won't succeed on retry.
+         * Only transient errors (network issues, timeouts) should be retried.
+         */
+        if (shouldRetry != null && !shouldRetry(e)) {
+          rethrow;
+        }
+        
+        /* 
+         * If this was the last attempt, rethrow the error.
+         * We've exhausted all retry attempts, so the operation has failed.
+         */
+        if (attempt >= maxRetries) {
+          if (kDebugMode) {
+            debugPrint('RetryHelper: Max retries ($maxRetries) reached. Error: $e');
+          }
+          rethrow;
+        }
+        
+        /* 
+         * EXPONENTIAL BACKOFF ALGORITHM
+         * 
+         * Calculate delay: initialDelay * 2^attempt, clamped to maxDelay
+         * This gives us: 1s, 2s, 4s, 8s, 16s (capped)
+         * 
+         * The exponential growth helps prevent overwhelming servers during
+         * outages while still allowing quick recovery for transient issues.
+         * 
+         * Formula breakdown:
+         * - 1 << attempt: Bit shift left = 2^attempt (faster than pow)
+         * - initialDelay * (1 << attempt): Multiply by initial delay
+         * - .clamp(initialDelay, maxDelay): Ensure delay is within bounds
+         */
+        final delay = (initialDelay * (1 << attempt)).clamp(initialDelay, maxDelay);
+        
+        if (kDebugMode) {
+          debugPrint('RetryHelper: Attempt ${attempt + 1} failed. Retrying in ${delay}s... Error: $e');
+        }
+        
+        /* 
+         * Wait before retrying, with cancellation support.
+         * We use a Timer with Completer to allow cancellation during delay.
+         * This is important because users might navigate away or cancel
+         * the operation while we're waiting for the next retry.
+         */
+        final completer = Completer<void>();
+        Timer? timer;
+        timer = Timer(Duration(seconds: delay), () {
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        });
+        
+        /* 
+         * Check for cancellation before waiting.
+         * If cancelled, clean up the timer and throw immediately.
+         */
+        if (cancelToken?.isCancelled ?? false) {
+          timer.cancel();
+          throw CancellationException('Retry operation cancelled');
+        }
+        
+        /* Wait for the delay period to complete */
+        await completer.future;
+        
+        /* Clean up the timer to prevent memory leaks */
+        timer.cancel();
+        
+        /* 
+         * Check for cancellation after delay.
+         * User might have cancelled during the wait period,
+         * so we check again before proceeding with the retry.
+         */
+        if (cancelToken?.isCancelled ?? false) {
+          throw CancellationException('Retry operation cancelled');
+        }
+        
+        /* Increment attempt counter for next iteration */
+        attempt++;
+      }
+    }
+    
+    /* 
+     * This should never be reached due to the rethrow logic above,
+     * but Dart's type system requires it for completeness.
+     * This acts as a safety net for unexpected code paths.
+     */
+    throw Exception('RetryHelper: Unexpected error');
+  }
+  
+  /**
+   * Check if an error is a network-related error that should be retried
+   * 
+   * Network errors are typically transient and should be retried.
+   * This method identifies common network error patterns by checking
+   * the error message and type for known network failure indicators.
+   * 
+   * Returns true if the error appears to be network-related.
+   */
+  static bool isNetworkError(dynamic error) {
+    if (error == null) return false;
+    
+    final errorString = error.toString().toLowerCase();
+    
+    /* 
+     * Common network error patterns to detect.
+     * These patterns cover various network failure scenarios:
+     * - Connection failures (socket exceptions)
+     * - Timeouts (request/connection timeouts)
+     * - DNS failures (host lookup failures)
+     * - Connection state issues (closed, reset, aborted)
+     * - Network availability (unreachable, no internet)
+     */
+    final networkErrorPatterns = [
+      'socketexception',        // Connection failures
+      'timeoutexception',       // Request timeouts
+      'networkexception',       // Generic network errors
+      'connection refused',     // Server refused connection
+      'connection timed out',   // Connection timeout
+      'network is unreachable', // No network available
+      'no internet connection', // No connectivity
+      'failed host lookup',     // DNS failures
+      'connection closed',     // Connection closed unexpectedly
+      'connection reset',       // Connection reset by peer
+      'connection aborted',     // Connection aborted
+      'network unreachable',    // Network unreachable
+      'host not found',         // DNS resolution failure
+      'dioexception',          // Dio HTTP client errors
+    ];
+    
+    /* 
+     * Check if error message contains any network error pattern.
+     * This pattern matching approach is flexible and handles
+     * various error message formats from different libraries.
+     */
+    return networkErrorPatterns.any((pattern) => errorString.contains(pattern));
+  }
+  
+  /**
+   * Retry operation only for network errors
+   * 
+   * Convenience method that automatically filters for network errors.
+   * This is useful for API calls where network issues are the primary
+   * transient failure mode. It simplifies the common use case of
+   * retrying only network-related failures.
+   * 
+   */
+  static Future<T> retryOnNetworkError<T>({
+    required Future<T> Function() operation,
+    int maxRetries = 3,
+    int initialDelay = 1,
+    int maxDelay = 16,
+    CancellationToken? cancelToken,
+  }) {
+    return retry(
+      operation: operation,
+      maxRetries: maxRetries,
+      initialDelay: initialDelay,
+      maxDelay: maxDelay,
+      shouldRetry: isNetworkError,  // Only retry network errors
+      cancelToken: cancelToken,
+    );
+  }
+}
